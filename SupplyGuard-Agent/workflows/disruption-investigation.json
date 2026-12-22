@@ -1,0 +1,272 @@
+{
+  "name": "SupplyGuard - Disruption Investigation",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "000160bc-c194-5e17-8c25-2c6e0999c345",
+      "name": "When Called By Workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json: s }) => {\n  if (s.simulation_mode !== true) throw new Error('Only simulation mode is supported');\n  if (!s.shipment_id) throw new Error('shipment_id is missing');\n  const needed = s.daily_demand * s.delay_days;\n  const shortage = Math.max(0, needed - s.current_stock);\n  const risk = shortage > 0 ? 'HIGH' : s.delay_days >= 7 ? 'MEDIUM' : 'LOW';\n  return { json: { ...s, shortage_units: shortage, risk_level: risk,\n    summary: `${s.shipment_id}: ${s.delay_days} day(s) late, estimated shortage ${shortage} units, risk ${risk}` } };\n});"
+      },
+      "id": "55bac419-4ae1-5bd0-aa16-ef471a4b375f",
+      "name": "Assess Risk",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_audit_log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "shipment_id": "={{ $json.shipment_id }}",
+            "event_type": "investigation_completed",
+            "actor": "disruption-investigation",
+            "recipient": "",
+            "status": "={{ $json.risk_level }}",
+            "details": "={{ $json.summary }}",
+            "event_timestamp": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "shipment_id",
+              "displayName": "shipment_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_type",
+              "displayName": "event_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "actor",
+              "displayName": "actor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "recipient",
+              "displayName": "recipient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "details",
+              "displayName": "details",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_timestamp",
+              "displayName": "event_timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b2abecf7-a7ad-519b-8b98-96875818ecc3",
+      "name": "Audit Investigation",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_shipments"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "shipment_id",
+              "keyValue": "={{ $('Assess Risk').item.json.shipment_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "investigated"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b87f3ced-0e48-5edb-aea6-d3056935f3e1",
+      "name": "Mark Investigated",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $('Assess Risk').item.json };"
+      },
+      "id": "c049a68e-1603-504e-9769-26dd3e35e9bf",
+      "name": "Restore Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_FOLLOW_UP_WORKFLOW_ID"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "46a5c0e9-1f62-586f-a721-63bbfe7ddac2",
+      "name": "Start Supplier Follow-up",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "When Called By Workflow": {
+      "main": [
+        [
+          {
+            "node": "Assess Risk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assess Risk": {
+      "main": [
+        [
+          {
+            "node": "Audit Investigation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit Investigation": {
+      "main": [
+        [
+          {
+            "node": "Mark Investigated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Investigated": {
+      "main": [
+        [
+          {
+            "node": "Restore Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Result": {
+      "main": [
+        [
+          {
+            "node": "Start Supplier Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

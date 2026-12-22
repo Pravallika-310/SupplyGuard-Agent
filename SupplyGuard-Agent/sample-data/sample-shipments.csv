@@ -1,0 +1,6 @@
+shipment_id,supplier_name,supplier_email,original_eta,revised_eta,status,investigation_attempts,current_stock,daily_demand
+SHP-1001,Sample Supplier A,supplier.a@example.com,2026-10-25,2026-11-02,pending,0,50,10
+SHP-1002,Sample Supplier B,supplier.b@example.com,2026-11-05,,pending,0,200,15
+SHP-1003,Sample Supplier C,supplier.c@example.com,2026-10-20,,pending,0,300,5
+SHP-1004,Sample Supplier D,supplier.d@example.com,,,pending,0,80,8
+SHP-1005,Sample Supplier E,supplier.e@example.com,2026-10-15,,delivered,0,120,6

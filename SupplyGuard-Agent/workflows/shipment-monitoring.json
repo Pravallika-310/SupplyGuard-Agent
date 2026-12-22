@@ -1,0 +1,871 @@
+{
+  "name": "SupplyGuard - Shipment Monitoring",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "7bc65ae1-0e6a-546d-8cab-136fbb8d20e8",
+      "name": "Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_shipments"
+        },
+        "returnAll": true
+      },
+      "id": "3aa630df-01a8-5482-b7ba-96d885916c37",
+      "name": "Read Test Shipments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Test date used with the sample data. Set to '' to use today's date.\nconst AS_OF_DATE = '2026-10-29';\n\nconst DAY = 24 * 60 * 60 * 1000;\nconst parse = (v) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(v || '')) return null;\n  const t = Date.parse(v + 'T00:00:00Z');\n  return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== v ? null : t;\n};\nconst today = parse(AS_OF_DATE || new Date().toISOString().slice(0, 10));\n\nreturn $input.all().map(({ json: s }) => {\n  const original = parse(s.original_eta);\n  const revised = parse(s.revised_eta);\n  const dateInvalid = original === null || (!!s.revised_eta && revised === null);\n  let delayDays = 0;\n  if (!dateInvalid && s.status !== 'delivered') {\n    delayDays = Math.max(0, Math.round(((revised ?? today) - original) / DAY));\n  }\n  const attempts = Number(s.investigation_attempts) || 0;\n  const closed = ['delivered', 'investigated', 'needs_review'].includes(s.status);\n  return { json: {\n    shipment_id: s.shipment_id,\n    original_eta: s.original_eta || null,\n    revised_eta: s.revised_eta || null,\n    delay_days: delayDays,\n    is_delayed: delayDays > 0,\n    date_invalid: dateInvalid,\n    date_invalid_new: dateInvalid && s.status !== 'invalid_date',\n    investigation_attempts: attempts,\n    was_stuck: s.status === 'investigating',\n    should_investigate: delayDays > 0 && !closed,\n    supplier_name: s.supplier_name,\n    supplier_email: s.supplier_email,\n    current_stock: Number(s.current_stock) || 0,\n    daily_demand: Number(s.daily_demand) || 0,\n    simulation_mode: true,\n    timestamp: new Date().toISOString(),\n  } };\n});"
+      },
+      "id": "544b6a06-41a5-56a4-9dd8-167764a25e5f",
+      "name": "Detect Delays",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "5dfb8841-374e-532d-9c83-7f02af3045c8",
+              "leftValue": "={{ $json.should_investigate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5d24e925-5b34-5ed2-9a1e-8ec3b0234205",
+      "name": "Only Delayed Shipments",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c0414bb8-f518-5cf4-b256-39e354610f59",
+              "leftValue": "={{ $json.date_invalid_new }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "82985f2c-785c-5ce8-aca9-3a16ccba9040",
+      "name": "Only New Invalid Dates",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_audit_log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "shipment_id": "={{ $json.shipment_id }}",
+            "event_type": "invalid_date",
+            "actor": "shipment-monitoring",
+            "recipient": "",
+            "status": "needs_review",
+            "details": "Missing or invalid ETA",
+            "event_timestamp": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "shipment_id",
+              "displayName": "shipment_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_type",
+              "displayName": "event_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "actor",
+              "displayName": "actor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "recipient",
+              "displayName": "recipient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "details",
+              "displayName": "details",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_timestamp",
+              "displayName": "event_timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2165153f-a207-5330-92dd-0524698f69cd",
+      "name": "Audit Invalid Dates",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_shipments"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "shipment_id",
+              "keyValue": "={{ $('Only New Invalid Dates').item.json.shipment_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "invalid_date"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "93b6e40b-d2a5-5f43-9cb8-612e2f5f37e7",
+      "name": "Mark Invalid Date",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "9d497abc-6540-583c-aa90-630bde683bd7",
+      "name": "Loop Over Delayed Shipments",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        900,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_shipments"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "shipment_id",
+              "keyValue": "={{ $('Loop Over Delayed Shipments').item.json.shipment_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "investigating",
+            "investigation_attempts": "={{ $('Loop Over Delayed Shipments').item.json.investigation_attempts + 1 }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "investigation_attempts",
+              "displayName": "investigation_attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2cde72ff-3118-5a00-833f-8645daa106c4",
+      "name": "Mark Investigating",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_audit_log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "shipment_id": "={{ $('Loop Over Delayed Shipments').item.json.shipment_id }}",
+            "event_type": "delay_detected",
+            "actor": "shipment-monitoring",
+            "recipient": "",
+            "status": "investigating",
+            "details": "={{ 'Delayed by ' + $('Loop Over Delayed Shipments').item.json.delay_days + ' day(s)' }}",
+            "event_timestamp": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "shipment_id",
+              "displayName": "shipment_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_type",
+              "displayName": "event_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "actor",
+              "displayName": "actor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "recipient",
+              "displayName": "recipient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "details",
+              "displayName": "details",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_timestamp",
+              "displayName": "event_timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ff752914-27af-5212-8a3f-4baaa8efcd9b",
+      "name": "Audit Delay Detected",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1340,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $('Loop Over Delayed Shipments').item.json };"
+      },
+      "id": "a6ea6865-3a8e-5e3a-a10b-4862ab513c11",
+      "name": "Restore Shipment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_INVESTIGATION_WORKFLOW_ID"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {}
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "41217fbb-8136-5386-9cff-21771ba0a0af",
+      "name": "Start Investigation",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1780,
+        -80
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "69b42661-335d-5cf9-a45f-8696a656f207",
+              "leftValue": "={{ $('Loop Over Delayed Shipments').item.json.investigation_attempts + 1 >= 3 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "15c4e7ae-5620-5905-94d0-07429624b301",
+      "name": "Attempts Exhausted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2000,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_shipments"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "shipment_id",
+              "keyValue": "={{ $('Loop Over Delayed Shipments').item.json.shipment_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "needs_review"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d43ac77a-3f77-52d0-8398-2ad6728dd6f7",
+      "name": "Mark Needs Review",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2220,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_shipments"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "shipment_id",
+              "keyValue": "={{ $('Loop Over Delayed Shipments').item.json.shipment_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "retry"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "64d37d2b-e47d-5a59-8918-e5e0ec3a5279",
+      "name": "Mark Retry",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2220,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "sc_test_audit_log"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "shipment_id": "={{ $('Loop Over Delayed Shipments').item.json.shipment_id }}",
+            "event_type": "investigation_failed",
+            "actor": "shipment-monitoring",
+            "recipient": "",
+            "status": "failed",
+            "details": "Investigation workflow returned an error",
+            "event_timestamp": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "shipment_id",
+              "displayName": "shipment_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_type",
+              "displayName": "event_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "actor",
+              "displayName": "actor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "recipient",
+              "displayName": "recipient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "details",
+              "displayName": "details",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event_timestamp",
+              "displayName": "event_timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0bd4ad3b-10f9-5f44-9828-722032490ed7",
+      "name": "Audit Investigation Failed",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2440,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Read Test Shipments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Test Shipments": {
+      "main": [
+        [
+          {
+            "node": "Detect Delays",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Delays": {
+      "main": [
+        [
+          {
+            "node": "Only Delayed Shipments",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Only New Invalid Dates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only New Invalid Dates": {
+      "main": [
+        [
+          {
+            "node": "Audit Invalid Dates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit Invalid Dates": {
+      "main": [
+        [
+          {
+            "node": "Mark Invalid Date",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only Delayed Shipments": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Delayed Shipments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Delayed Shipments": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Mark Investigating",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Investigating": {
+      "main": [
+        [
+          {
+            "node": "Audit Delay Detected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit Delay Detected": {
+      "main": [
+        [
+          {
+            "node": "Restore Shipment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Shipment": {
+      "main": [
+        [
+          {
+            "node": "Start Investigation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Investigation": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Delayed Shipments",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Attempts Exhausted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attempts Exhausted?": {
+      "main": [
+        [
+          {
+            "node": "Mark Needs Review",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Needs Review": {
+      "main": [
+        [
+          {
+            "node": "Audit Investigation Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Retry": {
+      "main": [
+        [
+          {
+            "node": "Audit Investigation Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit Investigation Failed": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Delayed Shipments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
